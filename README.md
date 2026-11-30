@@ -8,7 +8,7 @@
 
 Um projeto simples de site para aplicar algumas animações com Motion e explorar uma estética estilo ASCII que acho top. Aproveitei e fiz uma espécie de portfólio, reunindo alguns projetos, links de contato e a música que estou escutando.
 
-[Visitar o site ↗](https://renatoox.vercel.app/)
+[Visitar o site ↗](https://renatoox.is-a.dev)
 
 ---
 
