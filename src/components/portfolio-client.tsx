@@ -30,12 +30,12 @@ import {
 } from "@/lib/portfolio-content";
 import type { Language, Track } from "@/lib/portfolio-content";
 import { introLogs, introTiming } from "@/lib/portfolio-intro";
-import { isTheme, lightThemeQuery, themes, themeStorageKey } from "@/lib/theme";
+import { isTheme, lightThemeQuery, motionPausedStorageKey, themes, themeStorageKey } from "@/lib/theme";
 import type { Theme } from "@/lib/theme";
 
 const languageKey = "renato0x-portfolio-language-v2";
 const lastTrackKey = "renato0x-portfolio-last-track-v1";
-const motionPausedKey = "renato0x-portfolio-motion-paused-v1";
+const motionPausedKey = motionPausedStorageKey;
 const themeRevealDuration = 620;
 const introStyle = Object.fromEntries(
   Object.entries(introTiming).map(([key, value]) => [`--intro-${key}`, `${value}ms`]),
@@ -58,6 +58,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+function isHttpsUrl(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 function readCachedTrack(): Track | null {
   try {
     const raw = window.localStorage.getItem(lastTrackKey);
@@ -67,8 +77,7 @@ function readCachedTrack(): Track | null {
       !isRecord(value) ||
       typeof value.title !== "string" ||
       typeof value.artist !== "string" ||
-      typeof value.cover !== "string" ||
-      !value.cover.startsWith("https:")
+      !isHttpsUrl(value.cover)
     ) {
       return null;
     }
@@ -279,8 +288,7 @@ export default function PortfolioClient({
           !isRecord(value) ||
           typeof value.title !== "string" ||
           typeof value.artist !== "string" ||
-          typeof value.cover !== "string" ||
-          !value.cover.startsWith("https:") ||
+          !isHttpsUrl(value.cover) ||
           (value.source !== "spotify" &&
             value.source !== "discord" &&
             value.source !== "recent" &&
@@ -797,7 +805,7 @@ export default function PortfolioClient({
                         >
                           <dt className="sr-only">
                             {signal.kind === "commit"
-                              ? `${statsEntry.commitScope} commits`
+                              ? `${language === "pt" ? "Origem" : "Source"}: ${statsEntry.commitScope}`
                               : project.name}
                           </dt>
                           <dd>{signal.text}</dd>
@@ -814,6 +822,13 @@ export default function PortfolioClient({
                           rel="noopener noreferrer"
                         >
                           {link.label[language]}
+                          <span className="sr-only">
+                            {link.primary
+                              ? language === "pt"
+                                ? ` de ${project.name}`
+                                : ` for ${project.name}`
+                              : ` ${project.name}`}
+                          </span>
                         </a>
                       ))}
                     </div>
@@ -843,25 +858,27 @@ export default function PortfolioClient({
             data-playing={isPlaying}
           >
             <IntroOutline />
-            <MusicPulse
-              trackKey={track ? JSON.stringify([track.title, track.artist]) : null}
-              playing={isPlaying}
-              paused={asciiPaused}
-            />
-            <div className="music-art">
-              {track && failedCover !== track.cover ? (
-                <img
-                  className="music-cover"
-                  src={track.cover}
-                  alt=""
-                  width={60}
-                  height={60}
-                  referrerPolicy="no-referrer"
-                  onError={handleCoverError}
-                />
-              ) : (
-                <div className="music-art-empty" aria-hidden="true" />
-              )}
+            <div className="music-art-column">
+              <div className="music-art">
+                {track && failedCover !== track.cover ? (
+                  <img
+                    className="music-cover"
+                    src={track.cover}
+                    alt=""
+                    width={60}
+                    height={60}
+                    referrerPolicy="no-referrer"
+                    onError={handleCoverError}
+                  />
+                ) : (
+                  <div className="music-art-empty" aria-hidden="true" />
+                )}
+              </div>
+              <MusicPulse
+                trackKey={track ? JSON.stringify([track.title, track.artist]) : null}
+                playing={isPlaying}
+                paused={asciiPaused}
+              />
             </div>
             <div className="music-info" aria-live="polite">
               <div className="music-heading">

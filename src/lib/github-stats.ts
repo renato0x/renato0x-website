@@ -49,8 +49,27 @@ const REVALIDATE_SECONDS = 3600;
 
 function parseLinkUrl(header: string | null, rel: "last" | "next"): string | null {
   if (!header) return null;
-  const pattern = new RegExp(`<([^>]+)>;\\s*rel="${rel}"`);
-  return header.match(pattern)?.[1] ?? null;
+  const entries = header.split(/,(?=\s*<)/);
+  for (const entry of entries) {
+    const urlMatch = entry.match(/<([^>]+)>/);
+    if (!urlMatch) continue;
+    const params = entry.slice((urlMatch.index ?? 0) + urlMatch[0].length);
+    const relMatch = params.match(/;\s*rel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^;\s,]+))/i);
+    if (!relMatch) continue;
+    const relValue = (relMatch[1] ?? relMatch[2] ?? relMatch[3] ?? "").trim().toLowerCase();
+    if (relValue.split(/\s+/).includes(rel)) {
+      return urlMatch[1];
+    }
+  }
+  return null;
+}
+
+function isGitHubApiUrl(value: string): boolean {
+  try {
+    return new URL(value).origin === "https://api.github.com";
+  } catch {
+    return false;
+  }
 }
 
 function buildHeaders(): HeadersInit {
@@ -76,9 +95,11 @@ async function fetchCommitCount(endpoint: string, headers: HeadersInit): Promise
 
     const linkHeader = response.headers.get("link");
     const lastUrl = parseLinkUrl(linkHeader, "last");
-    if (lastUrl) {
-      const page = Number(new URL(lastUrl).searchParams.get("page"));
-      return Number.isInteger(page) && page > 0 ? page : null;
+    if (lastUrl !== null) {
+      const pageParam = new URL(lastUrl).searchParams.get("page");
+      if (!pageParam || !/^\d+$/.test(pageParam)) return null;
+      const page = Number(pageParam);
+      return Number.isSafeInteger(page) && page > 0 ? page : null;
     }
 
     const firstPayload: unknown = await response.json();
@@ -89,7 +110,7 @@ async function fetchCommitCount(endpoint: string, headers: HeadersInit): Promise
     let pagesVisited = 1;
 
     while (nextUrl) {
-      if (pagesVisited >= MAX_FALLBACK_PAGES) return null;
+      if (pagesVisited >= MAX_FALLBACK_PAGES || !isGitHubApiUrl(nextUrl)) return null;
       const nextResponse = await fetch(nextUrl, {
         headers,
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),

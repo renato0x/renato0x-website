@@ -46,7 +46,11 @@ export function HoverTooltip({
   const [tapped, setTapped] = useState(false);
   const [pressed, setPressed] = useState(false);
   const [tooltipReady, setTooltipReady] = useState(false);
-  const [tooltipPosition, setTooltipPosition] = useState({ top: -1000, left: -1000 });
+  const [tooltipPosition, setTooltipPosition] = useState({
+    top: -1000,
+    left: -1000,
+    above: false,
+  });
   const tooltipVisible = hovered || focused || tapped;
 
   useEffect(() => setMounted(true), []);
@@ -84,12 +88,17 @@ export function HoverTooltip({
         Math.max(TOOLTIP_MARGIN, window.innerWidth - width - TOOLTIP_MARGIN),
       );
       const below = trigger.bottom + TOOLTIP_GAP;
-      const top = Math.min(
-        below,
-        Math.max(TOOLTIP_MARGIN, window.innerHeight - height - TOOLTIP_MARGIN),
-      );
+      const abovePos = trigger.top - height - TOOLTIP_GAP;
+      const fitsBelow = below + height + TOOLTIP_MARGIN <= window.innerHeight;
+      const placeAbove = !fitsBelow && abovePos >= TOOLTIP_MARGIN;
+      const top = placeAbove
+        ? abovePos
+        : Math.min(
+            below,
+            Math.max(TOOLTIP_MARGIN, window.innerHeight - height - TOOLTIP_MARGIN),
+          );
 
-      setTooltipPosition({ top, left });
+      setTooltipPosition({ top, left, above: placeAbove });
       setTooltipReady(true);
     };
 
@@ -199,6 +208,7 @@ export function HoverTooltip({
             {...sharedControlProps}
             type="button"
             className="stack-item-button"
+            aria-controls={tooltipVisible ? tooltipId : undefined}
             aria-expanded={tapped ? "true" : undefined}
             onClick={() => {
               if (pointerTypeRef.current === "touch") {
@@ -225,12 +235,12 @@ export function HoverTooltip({
               animate={
                 tooltipReady
                   ? { opacity: 1, y: 0, scale: 1 }
-                  : { opacity: 0, y: -4, scale: 0.98 }
+                  : { opacity: 0, y: tooltipPosition.above ? 4 : -4, scale: 0.98 }
               }
               exit={
                 reduceMotion
                   ? { opacity: 0 }
-                  : { opacity: 0, y: -4, scale: 0.985 }
+                  : { opacity: 0, y: tooltipPosition.above ? 4 : -4, scale: 0.985 }
               }
               transition={
                 reduceMotion

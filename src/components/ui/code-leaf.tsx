@@ -63,7 +63,9 @@ export function CodeLeaf({
   const tooltipRef = useRef<HTMLSpanElement>(null);
   const hoverTimerRef = useRef<number | null>(null);
   const pointerTypeRef = useRef<string | null>(null);
-  const descriptionId = `${useId()}-description`;
+  const baseId = useId();
+  const descriptionId = `${baseId}-description`;
+  const tooltipId = `${baseId}-tooltip`;
   const reduceMotion = useReducedMotion();
   const [mounted, setMounted] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -172,10 +174,6 @@ export function CodeLeaf({
     damping: 38,
     mass: 0.58,
   };
-  const hoverMotion = {
-    y: -2,
-    scale: 1.03,
-  };
   const pressMotion = {
     y: 1,
     scale: 0.96,
@@ -190,6 +188,7 @@ export function CodeLeaf({
         className="code-leaf"
         aria-label={mark.term}
         aria-describedby={descriptionId}
+        aria-controls={tooltipVisible ? tooltipId : undefined}
         aria-expanded={tapped ? "true" : undefined}
         data-open={tooltipVisible ? "true" : undefined}
         onPointerDown={(event) => {
@@ -217,8 +216,6 @@ export function CodeLeaf({
           setTapped(false);
           pointerTypeRef.current = null;
         }}
-        whileHover={reduceMotion ? undefined : hoverMotion}
-        whileFocus={reduceMotion ? undefined : hoverMotion}
         whileTap={reduceMotion ? undefined : pressMotion}
         transition={springTransition}
       >
@@ -231,6 +228,7 @@ export function CodeLeaf({
           {tooltipVisible && (
             <motion.span
               ref={tooltipRef}
+              id={tooltipId}
               className="code-leaf-tooltip"
               style={{ top: tooltipPosition.top, left: tooltipPosition.left }}
               initial={false}

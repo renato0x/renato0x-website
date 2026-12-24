@@ -161,7 +161,9 @@ export function ProfilePhotoHoverPreview({
             return;
           }
           if (event.key === "Enter" || event.key === " ") {
-            openPreview(event.currentTarget);
+            event.preventDefault();
+            if (isOpen) setIsOpen(false);
+            else openPreview(event.currentTarget);
           }
         }}
       >

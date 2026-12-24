@@ -27,7 +27,10 @@ type TerminalProps = {
   onLanguage: (language: Language) => void;
   onMotion: (bounds: DOMRect, opening: boolean) => void;
 };
-type Entry = { id: number; command: string; output: string };
+type HelpRow = readonly [command: string, description: string];
+type Entry =
+  | { id: number; command: string; kind: "text"; output: string }
+  | { id: number; command: string; kind: "help"; rows: readonly HelpRow[] };
 
 const commands = [
   "help",
@@ -208,7 +211,7 @@ export function PortfolioTerminal(props: TerminalProps) {
     history.current = [...history.current.slice(-99), command];
     historyIndex.current = history.current.length;
     const reply = (output: string) => {
-      const entry = { id: ++counter.current, command, output };
+      const entry: Entry = { id: ++counter.current, command, kind: "text", output };
       setEntries((previous) => [...previous.slice(-99), entry]);
     };
     const openLink = (href: string) => {
@@ -219,7 +222,7 @@ export function PortfolioTerminal(props: TerminalProps) {
 
     switch (verb) {
       case "help": {
-        const helpRows: readonly (readonly [string, string])[] = pt
+        const helpRows: readonly HelpRow[] = pt
           ? [
               ["help", "listar comandos"],
               ["about", "apresentação"],
@@ -246,7 +249,8 @@ export function PortfolioTerminal(props: TerminalProps) {
               ["clear", "clear history"],
               ["exit", "close terminal"],
             ];
-        reply(helpRows.map(([cmd, desc]) => `${cmd.padEnd(26)}${desc}`).join("\n"));
+        const entry: Entry = { id: ++counter.current, command, kind: "help", rows: helpRows };
+        setEntries((previous) => [...previous.slice(-99), entry]);
         break;
       }
       case "about":
@@ -404,12 +408,23 @@ export function PortfolioTerminal(props: TerminalProps) {
               tabIndex={entries.length ? 0 : undefined}
               aria-label={pt ? "Histórico do terminal" : "Terminal history"}
             >
-              {entries.map(({ id: entryId, command, output }) => (
-                <div className="terminal-entry" key={entryId}>
+              {entries.map((entry) => (
+                <div className="terminal-entry" key={entry.id}>
                   <div className="terminal-command">
-                    <span aria-hidden="true">&gt;</span> {command}
+                    <span aria-hidden="true">&gt;</span> {entry.command}
                   </div>
-                  <div className="terminal-output">{output}</div>
+                  {entry.kind === "help" ? (
+                    <dl className="terminal-help">
+                      {entry.rows.map(([cmd, desc]) => (
+                        <div className="terminal-help-row" key={cmd}>
+                          <dt>{cmd}</dt>
+                          <dd>{desc}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  ) : (
+                    <div className="terminal-output">{entry.output}</div>
+                  )}
                 </div>
               ))}
             </div>
@@ -428,7 +443,7 @@ export function PortfolioTerminal(props: TerminalProps) {
                 autoCapitalize="none"
                 spellCheck={false}
                 enterKeyHint="go"
-                placeholder={pt ? "Digite um comando" : "Type a command"}
+                placeholder={pt ? "Comando" : "Command"}
                 maxLength={180}
                 value={input}
                 onChange={(event) => setInput(event.target.value)}

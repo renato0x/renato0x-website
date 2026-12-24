@@ -56,6 +56,18 @@ const responseHeaders = {
   "Cache-Control": "public, s-maxage=5, must-revalidate",
 };
 
+const BLOB_TIMEOUT_MS = 2500;
+
+function isHttpsUrl(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 async function getDiscordFallback() {
   try {
     const response = await fetch(
@@ -71,8 +83,7 @@ async function getDiscordFallback() {
       presence?.listening_to_spotify !== true ||
       typeof spotify?.song !== "string" ||
       typeof spotify.artist !== "string" ||
-      typeof spotify.album_art_url !== "string" ||
-      !spotify.album_art_url.startsWith("https://")
+      !isHttpsUrl(spotify.album_art_url)
     ) {
       return null;
     }
@@ -94,8 +105,7 @@ function isStoredTrack(value: unknown): value is StoredTrack {
   return (
     typeof track.title === "string" &&
     typeof track.artist === "string" &&
-    typeof track.cover === "string" &&
-    track.cover.startsWith("https://")
+    isHttpsUrl(track.cover)
   );
 }
 
@@ -104,17 +114,19 @@ function blobIsConfigured() {
 }
 
 function trackKey(track: StoredTrack) {
-  return `${track.title}\u0000${track.artist}\u0000${track.cover ?? ""}`;
+  return JSON.stringify([track.title, track.artist, track.cover ?? ""]);
 }
 
 async function getStoredTrack() {
   if (!blobIsConfigured()) return null;
 
   try {
-    const blob = await head(storedTrackPath);
+    const blob = await head(storedTrackPath, {
+      abortSignal: AbortSignal.timeout(BLOB_TIMEOUT_MS),
+    });
     const response = await fetch(blob.url, {
       cache: "no-store",
-      signal: AbortSignal.timeout(2500),
+      signal: AbortSignal.timeout(BLOB_TIMEOUT_MS),
     });
     if (!response.ok) return null;
 
@@ -154,6 +166,7 @@ async function saveTrack(track: StoredTrack) {
       allowOverwrite: true,
       cacheControlMaxAge: 60,
       contentType: "application/json; charset=utf-8",
+      abortSignal: AbortSignal.timeout(BLOB_TIMEOUT_MS),
     });
     lastSavedTrackKey = nextKey;
   } catch {
@@ -179,9 +192,7 @@ function trackPayload(item: SpotifyItem | null | undefined, source: "spotify" | 
   const artists = item?.artists
     ?.map((artist) => artist.name)
     .filter((artist): artist is string => typeof artist === "string");
-  const cover = item?.album?.images?.find(
-    (image) => typeof image.url === "string" && image.url.startsWith("https://"),
-  )?.url;
+  const cover = item?.album?.images?.find((image) => isHttpsUrl(image.url))?.url;
 
   if (item?.type !== "track" || typeof item.name !== "string" || !artists?.length || typeof cover !== "string") {
     return null;

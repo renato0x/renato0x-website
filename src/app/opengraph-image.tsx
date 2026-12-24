@@ -1,7 +1,7 @@
 import { ImageResponse } from "next/og";
 
 export const alt =
-  "Renato Monteiro (renato0x) — Engenharia criativa e projetos open source";
+  "Renato Monteiro (renato0x): engenharia criativa e projetos open source";
 export const size = {
   width: 1200,
   height: 630,
