@@ -16,6 +16,10 @@ export type CodeLeafRange = {
   mark: CodeLeafMark;
 };
 
+const HOVER_DELAY_MS = 300;
+const TOOLTIP_MARGIN = 12;
+const TOOLTIP_GAP = 8;
+
 export function getCodeLeafRanges(
   text: string,
   marks: readonly CodeLeafMark[],
@@ -57,18 +61,36 @@ export function CodeLeaf({
 }) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const tooltipRef = useRef<HTMLSpanElement>(null);
+  const hoverTimerRef = useRef<number | null>(null);
   const pointerTypeRef = useRef<string | null>(null);
-  const tooltipId = useId();
-  const descriptionId = `${tooltipId}-description`;
+  const baseId = useId();
+  const descriptionId = `${baseId}-description`;
+  const tooltipId = `${baseId}-tooltip`;
   const reduceMotion = useReducedMotion();
   const [mounted, setMounted] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
+  const [tapped, setTapped] = useState(false);
   const [tooltipReady, setTooltipReady] = useState(false);
   const [tooltipPosition, setTooltipPosition] = useState({ top: -1000, left: -1000 });
-  const tooltipVisible = hovered || focused;
+  const tooltipVisible = hovered || focused || tapped;
 
   useEffect(() => setMounted(true), []);
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current !== null) {
+        window.clearTimeout(hoverTimerRef.current);
+      }
+    };
+  }, []);
+
+  const clearHoverTimer = () => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
     if (!tooltipVisible || !mounted) {
@@ -81,47 +103,81 @@ export function CodeLeaf({
       const tooltip = tooltipRef.current;
       if (!trigger || !tooltip) return;
 
-      const margin = 13.2;
-      const gap = 8.8;
-      const width = tooltip.getBoundingClientRect().width;
-      const height = tooltip.getBoundingClientRect().height;
+      const { width, height } = tooltip.getBoundingClientRect();
       const left = clamp(
         trigger.left + trigger.width / 2 - width / 2,
-        margin,
-        Math.max(margin, window.innerWidth - width - margin),
+        TOOLTIP_MARGIN,
+        Math.max(TOOLTIP_MARGIN, window.innerWidth - width - TOOLTIP_MARGIN),
       );
-      const above = trigger.top - height - gap;
-      const top = above >= margin ? above : trigger.bottom + gap;
+      const above = trigger.top - height - TOOLTIP_GAP;
+      const top = above >= TOOLTIP_MARGIN ? above : trigger.bottom + TOOLTIP_GAP;
 
       setTooltipPosition({ top, left });
       setTooltipReady(true);
     };
 
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        clearHoverTimer();
+        setHovered(false);
+        setFocused(false);
+        setTapped(false);
+      }
+    };
+
+    const handleOutsidePointerDown = (event: PointerEvent) => {
+      const targetNode = event.target as Node | null;
+      if (
+        buttonRef.current?.contains(targetNode) ||
+        tooltipRef.current?.contains(targetNode)
+      ) {
+        return;
+      }
+      clearHoverTimer();
+      setHovered(false);
+      setTapped(false);
+    };
+
     placeTooltip();
     window.addEventListener("resize", placeTooltip);
     window.addEventListener("scroll", placeTooltip, true);
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("pointerdown", handleOutsidePointerDown);
     return () => {
       window.removeEventListener("resize", placeTooltip);
       window.removeEventListener("scroll", placeTooltip, true);
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("pointerdown", handleOutsidePointerDown);
     };
   }, [mark.description, mounted, tooltipVisible]);
 
   const handlePointerEnter = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (event.pointerType === "mouse" || event.pointerType === "pen") setHovered(true);
+    if (event.pointerType === "mouse" || event.pointerType === "pen") {
+      clearHoverTimer();
+      hoverTimerRef.current = window.setTimeout(() => {
+        hoverTimerRef.current = null;
+        setHovered(true);
+      }, HOVER_DELAY_MS);
+    }
   };
 
   const handlePointerLeave = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (event.pointerType === "mouse" || event.pointerType === "pen") setHovered(false);
+    if (event.pointerType === "mouse" || event.pointerType === "pen") {
+      clearHoverTimer();
+      setHovered(false);
+    }
   };
 
-  const hoverMotion = {
-    y: -2.2,
-    scale: 1.035,
+  const springTransition = {
+    type: "spring" as const,
+    stiffness: 520,
+    damping: 38,
+    mass: 0.58,
   };
   const pressMotion = {
-    y: 1.1,
+    y: 1,
     scale: 0.96,
-    transition: { type: "spring" as const, stiffness: 520, damping: 26 },
+    transition: springTransition,
   };
 
   return (
@@ -132,22 +188,36 @@ export function CodeLeaf({
         className="code-leaf"
         aria-label={mark.term}
         aria-describedby={descriptionId}
+        aria-controls={tooltipVisible ? tooltipId : undefined}
+        aria-expanded={tapped ? "true" : undefined}
         data-open={tooltipVisible ? "true" : undefined}
         onPointerDown={(event) => {
           pointerTypeRef.current = event.pointerType;
-          setFocused(false);
+          if (event.pointerType !== "touch") {
+            setFocused(false);
+          }
         }}
-        onPointerUp={() => { pointerTypeRef.current = null; }}
+        onClick={() => {
+          if (pointerTypeRef.current === "touch") {
+            setTapped((previous) => !previous);
+          }
+          pointerTypeRef.current = null;
+        }}
+        onPointerCancel={() => {
+          pointerTypeRef.current = null;
+        }}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
-        onFocus={() => { if (pointerTypeRef.current === null) setFocused(true); }}
+        onFocus={() => {
+          if (pointerTypeRef.current === null) setFocused(true);
+        }}
         onBlur={() => {
           setFocused(false);
+          setTapped(false);
+          pointerTypeRef.current = null;
         }}
-        whileHover={reduceMotion ? undefined : hoverMotion}
-        whileFocus={reduceMotion ? undefined : hoverMotion}
         whileTap={reduceMotion ? undefined : pressMotion}
-        transition={{ type: "spring", stiffness: 420, damping: 28, mass: 0.58 }}
+        transition={springTransition}
       >
         <span id={descriptionId} className="sr-only">{mark.description}</span>
         {children}
@@ -159,13 +229,24 @@ export function CodeLeaf({
             <motion.span
               ref={tooltipRef}
               id={tooltipId}
-              role="tooltip"
               className="code-leaf-tooltip"
               style={{ top: tooltipPosition.top, left: tooltipPosition.left }}
               initial={false}
-              animate={tooltipReady ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: 4.4, scale: 0.98 }}
-              exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 3.3, scale: 0.985 }}
-              transition={reduceMotion ? { duration: 0.08 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              animate={
+                tooltipReady
+                  ? { opacity: 1, y: 0, scale: 1 }
+                  : { opacity: 0, y: 4, scale: 0.98 }
+              }
+              exit={
+                reduceMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, y: 4, scale: 0.985 }
+              }
+              transition={
+                reduceMotion
+                  ? { duration: 0.08 }
+                  : { duration: 0.16, ease: [0.22, 1, 0.36, 1] }
+              }
               aria-hidden="true"
             >
               {mark.description}

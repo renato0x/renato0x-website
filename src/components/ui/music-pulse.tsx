@@ -49,9 +49,10 @@ function pulseSequence(random: () => number) {
   return { frames, duration: time };
 }
 
-export function MusicPulse({ trackKey, playing }: {
+export function MusicPulse({ trackKey, playing, paused = false }: {
   trackKey: string | null;
   playing: boolean;
+  paused?: boolean;
 }) {
   const indicatorRef = useRef<HTMLSpanElement>(null);
   const sequence = useRef<{ key: string; random: () => number } | null>(null);
@@ -63,7 +64,10 @@ export function MusicPulse({ trackKey, playing }: {
     const random = sequence.current?.random;
     const indicator = indicatorRef.current;
     const card = indicator?.closest(".music-card");
-    if (!random || !playing || !indicator || !card) return;
+    if (!random || !playing || paused || !indicator || !card) {
+      indicator?.removeAttribute("data-live");
+      return;
+    }
 
     const root = document.documentElement;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -72,7 +76,7 @@ export function MusicPulse({ trackKey, playing }: {
     let disposed = false;
     let animation: Animation | null = null;
 
-    const eligible = () => !disposed && visible && !document.hidden && !reduced.matches &&
+    const eligible = () => !disposed && !paused && visible && !document.hidden && !reduced.matches &&
       !root.hasAttribute("data-theme-wave") &&
       root.dataset.asciiIntro !== "pending" && root.dataset.asciiIntro !== "building";
 
@@ -120,7 +124,7 @@ export function MusicPulse({ trackKey, playing }: {
       document.removeEventListener("visibilitychange", sync);
       reduced.removeEventListener("change", sync);
     };
-  }, [trackKey, playing]);
+  }, [trackKey, playing, paused]);
 
   return (
     <span className="music-wave" ref={indicatorRef} aria-hidden="true">

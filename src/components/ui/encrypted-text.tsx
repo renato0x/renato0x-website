@@ -92,7 +92,7 @@ export function EncryptedText({
   revealMode = "sequential",
   revealDurationMs = 560,
   scrambleRatio = 1,
-  glitchIntervalMs = 15_000,
+  glitchIntervalMs = 0,
   charset = DEFAULT_CHARSET,
   flipDelayMs = 50,
   encryptedClassName,
@@ -104,8 +104,8 @@ export function EncryptedText({
   const isInView = useInView(ref, { once: true });
   const prefersReducedMotion = useReducedMotion();
   const normalizedScrambleRatio = Math.max(0, Math.min(1, scrambleRatio));
-  const [revealCount, setRevealCount] = useState(0);
-  const [organicProgress, setOrganicProgress] = useState(0);
+  const [revealCount, setRevealCount] = useState(() => Array.from(text).length);
+  const [organicProgress, setOrganicProgress] = useState(1);
   const [scrambleChars, setScrambleChars] = useState(() =>
     stableScramble(text, charset),
   );
@@ -137,6 +137,7 @@ export function EncryptedText({
     let lastFlipTime = startTime;
     let lastOrganicBucket = -1;
     let activeOrganicProgress = 0;
+    setScrambleChars(stableScramble(text, charset));
     setRevealCount(0);
     setOrganicProgress(0);
 
@@ -174,13 +175,15 @@ export function EncryptedText({
 
       if (now - lastFlipTime >= Math.max(0, flipDelayMs)) {
         setScrambleChars((current) =>
-          current.map((character, index) =>
-            (revealMode === "organic"
-              ? activeOrganicProgress >= (revealRanks[index] ?? 1)
-              : index < lastRevealCount) || characters[index] === " "
-              ? character
-              : randomCharacter(charset),
-          ),
+          characters.map((character, index) => {
+            if (character === " ") return " ";
+            const isRevealed =
+              revealMode === "organic"
+                ? activeOrganicProgress >= (revealRanks[index] ?? 1)
+                : index < lastRevealCount;
+            if (isRevealed) return current[index] ?? character;
+            return randomCharacter(charset);
+          }),
         );
         lastFlipTime = now;
       }
@@ -242,11 +245,11 @@ export function EncryptedText({
 
           if (now - lastFlipTime >= 45) {
             setScrambleChars((current) =>
-              current.map((character, index) =>
-                index < revealed || characters[index] === " "
-                  ? character
-                  : randomCharacter(charset),
-              ),
+              characters.map((character, index) => {
+                if (character === " ") return " ";
+                if (index < revealed) return current[index] ?? character;
+                return randomCharacter(charset);
+              }),
             );
             lastFlipTime = now;
           }

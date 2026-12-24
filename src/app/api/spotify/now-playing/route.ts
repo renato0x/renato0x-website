@@ -46,11 +46,27 @@ type LanyardResponse = {
 
 let accessToken: string | null = null;
 let accessTokenExpiresAt = 0;
+// Rotated refresh tokens stay in memory only and do not persist across cold starts without external KV/Blob storage.
 let refreshToken = process.env.SPOTIFY_REFRESH_TOKEN ?? "";
+let lastSavedTrackKey: string | null = null;
+
+const SPOTIFY_TIMEOUT_MS = 3000;
 
 const responseHeaders = {
   "Cache-Control": "public, s-maxage=5, must-revalidate",
 };
+
+const BLOB_TIMEOUT_MS = 2500;
+
+function isHttpsUrl(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
 
 async function getDiscordFallback() {
   try {
@@ -67,8 +83,7 @@ async function getDiscordFallback() {
       presence?.listening_to_spotify !== true ||
       typeof spotify?.song !== "string" ||
       typeof spotify.artist !== "string" ||
-      typeof spotify.album_art_url !== "string" ||
-      !spotify.album_art_url.startsWith("https://")
+      !isHttpsUrl(spotify.album_art_url)
     ) {
       return null;
     }
@@ -90,8 +105,7 @@ function isStoredTrack(value: unknown): value is StoredTrack {
   return (
     typeof track.title === "string" &&
     typeof track.artist === "string" &&
-    typeof track.cover === "string" &&
-    track.cover.startsWith("https://")
+    isHttpsUrl(track.cover)
   );
 }
 
@@ -99,19 +113,33 @@ function blobIsConfigured() {
   return typeof process.env.BLOB_READ_WRITE_TOKEN === "string" && process.env.BLOB_READ_WRITE_TOKEN.length > 0;
 }
 
+function trackKey(track: StoredTrack) {
+  return JSON.stringify([track.title, track.artist, track.cover ?? ""]);
+}
+
 async function getStoredTrack() {
   if (!blobIsConfigured()) return null;
 
   try {
-    const blob = await head(storedTrackPath);
+    const blob = await head(storedTrackPath, {
+      abortSignal: AbortSignal.timeout(BLOB_TIMEOUT_MS),
+    });
     const response = await fetch(blob.url, {
       cache: "no-store",
-      signal: AbortSignal.timeout(2500),
+      signal: AbortSignal.timeout(BLOB_TIMEOUT_MS),
     });
     if (!response.ok) return null;
 
     const payload: unknown = await response.json();
-    return isStoredTrack(payload) ? payload : null;
+    if (!isStoredTrack(payload)) return null;
+
+    const cleanTrack: StoredTrack = {
+      title: payload.title,
+      artist: payload.artist,
+      cover: payload.cover,
+    };
+    lastSavedTrackKey = trackKey(cleanTrack);
+    return cleanTrack;
   } catch {
     return null;
   }
@@ -120,13 +148,27 @@ async function getStoredTrack() {
 async function saveTrack(track: StoredTrack) {
   if (!blobIsConfigured()) return;
 
+  const cleanTrack: StoredTrack = {
+    title: track.title,
+    artist: track.artist,
+    cover: track.cover,
+  };
+  const nextKey = trackKey(cleanTrack);
+
+  if (lastSavedTrackKey === null) {
+    await getStoredTrack();
+  }
+  if (lastSavedTrackKey === nextKey) return;
+
   try {
-    await put(storedTrackPath, JSON.stringify(track), {
+    await put(storedTrackPath, JSON.stringify(cleanTrack), {
       access: "public",
       allowOverwrite: true,
       cacheControlMaxAge: 60,
       contentType: "application/json; charset=utf-8",
+      abortSignal: AbortSignal.timeout(BLOB_TIMEOUT_MS),
     });
+    lastSavedTrackKey = nextKey;
   } catch {
     // A storage outage must not hide the live Spotify result.
   }
@@ -150,9 +192,7 @@ function trackPayload(item: SpotifyItem | null | undefined, source: "spotify" | 
   const artists = item?.artists
     ?.map((artist) => artist.name)
     .filter((artist): artist is string => typeof artist === "string");
-  const cover = item?.album?.images?.find(
-    (image) => typeof image.url === "string" && image.url.startsWith("https://"),
-  )?.url;
+  const cover = item?.album?.images?.find((image) => isHttpsUrl(image.url))?.url;
 
   if (item?.type !== "track" || typeof item.name !== "string" || !artists?.length || typeof cover !== "string") {
     return null;
@@ -166,6 +206,7 @@ async function recentOrFallback(token: string) {
     const response = await fetch("https://api.spotify.com/v1/me/player/recently-played?limit=1", {
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
+      signal: AbortSignal.timeout(SPOTIFY_TIMEOUT_MS),
     });
     if (response.ok) {
       const payload = (await response.json()) as SpotifyRecentlyPlayedResponse;
@@ -203,6 +244,7 @@ async function getAccessToken(forceRefresh = false): Promise<string | null> {
         client_id: clientId,
       }),
       cache: "no-store",
+      signal: AbortSignal.timeout(SPOTIFY_TIMEOUT_MS),
     });
 
     if (!tokenResponse.ok) return null;
@@ -243,6 +285,7 @@ export async function GET() {
       {
         headers: { Authorization: `Bearer ${token}` },
         cache: "no-store",
+        signal: AbortSignal.timeout(SPOTIFY_TIMEOUT_MS),
       },
     );
 
@@ -257,6 +300,7 @@ export async function GET() {
         {
           headers: { Authorization: `Bearer ${token}` },
           cache: "no-store",
+          signal: AbortSignal.timeout(SPOTIFY_TIMEOUT_MS),
         },
       );
     }

@@ -5,6 +5,7 @@ export const themeStorageKey = "renato0x-portfolio-theme-v1";
 export const spotifyPaletteStorageKey = "renato0x-spotify-palette-v1";
 export const lightThemeQuery = "(prefers-color-scheme: light)";
 export const asciiIntroStorageKey = "renato0x-ascii-intro-v1";
+export const motionPausedStorageKey = "renato0x-portfolio-motion-paused-v1";
 
 export function isTheme(value: unknown): value is Theme {
   return themes.some((theme) => theme === value);
@@ -28,7 +29,9 @@ export const themeBootstrap = `(() => {
     }
   } catch {}
   try {
-    if (!matchMedia("(prefers-reduced-motion: reduce)").matches && !sessionStorage.getItem(${JSON.stringify(asciiIntroStorageKey)})) {
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches &&
+        localStorage.getItem(${JSON.stringify(motionPausedStorageKey)}) !== "1" &&
+        !sessionStorage.getItem(${JSON.stringify(asciiIntroStorageKey)})) {
       root.dataset.asciiIntro = "pending";
       setTimeout(() => {
         if (root.dataset.asciiIntro === "pending") delete root.dataset.asciiIntro;
