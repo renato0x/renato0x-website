@@ -21,82 +21,138 @@ type SpotlightSectionProps = SpotlightCardBaseProps &
   { as: "section" } &
   Omit<HTMLAttributes<HTMLElement>, "children" | "className">;
 
-type SpotlightCardProps = SpotlightAnchorProps | SpotlightSectionProps;
+type SpotlightArticleProps = SpotlightCardBaseProps &
+  { as: "article" } &
+  Omit<HTMLAttributes<HTMLElement>, "children" | "className">;
+
+type SpotlightCardProps =
+  | SpotlightAnchorProps
+  | SpotlightSectionProps
+  | SpotlightArticleProps;
+
+type RegisteredCard = {
+  element: HTMLElement;
+  bounds: DOMRect | null;
+};
+
+const SPOTLIGHT_THRESHOLD = 28;
+const cards = new Set<RegisteredCard>();
+let reducedMotionQuery: MediaQueryList | null = null;
+let listenersAttached = false;
+
+function isCardFocused(element: HTMLElement) {
+  return element.matches(":focus-within");
+}
+
+function invalidateBounds() {
+  for (const entry of cards) {
+    entry.bounds = null;
+  }
+}
+
+function deactivateAllCards() {
+  for (const entry of cards) {
+    entry.element.dataset.spotlightPointerNear = "false";
+    if (!isCardFocused(entry.element)) {
+      entry.element.dataset.spotlightActive = "false";
+    }
+  }
+}
+
+function handleSharedPointerMove(event: PointerEvent) {
+  if (event.pointerType !== "mouse" && event.pointerType !== "pen") return;
+  const reduceMotion = reducedMotionQuery?.matches ?? false;
+
+  for (const entry of cards) {
+    const { element } = entry;
+    const bounds = entry.bounds ?? element.getBoundingClientRect();
+    entry.bounds = bounds;
+
+    if (bounds.width === 0 || bounds.height === 0) {
+      element.dataset.spotlightPointerNear = "false";
+      if (!isCardFocused(element)) {
+        element.dataset.spotlightActive = "false";
+      }
+      continue;
+    }
+
+    const closestX = Math.max(bounds.left, Math.min(event.clientX, bounds.right));
+    const closestY = Math.max(bounds.top, Math.min(event.clientY, bounds.bottom));
+    const distance = Math.hypot(event.clientX - closestX, event.clientY - closestY);
+    const near = distance <= SPOTLIGHT_THRESHOLD;
+
+    element.dataset.spotlightPointerNear = String(near);
+
+    if (near) {
+      if (!reduceMotion) {
+        element.style.setProperty("--spotlight-x", `${closestX - bounds.left}px`);
+        element.style.setProperty("--spotlight-y", `${closestY - bounds.top}px`);
+      }
+      element.dataset.spotlightActive = "true";
+    } else if (!isCardFocused(element)) {
+      element.dataset.spotlightActive = "false";
+    }
+  }
+}
+
+function handleDocumentPointerLeave(event: PointerEvent) {
+  if (event.relatedTarget !== null) return;
+  deactivateAllCards();
+}
+
+function handleWindowBlur() {
+  deactivateAllCards();
+}
+
+function handleReducedMotionChange() {
+  if (reducedMotionQuery?.matches) {
+    for (const entry of cards) {
+      entry.element.style.removeProperty("--spotlight-x");
+      entry.element.style.removeProperty("--spotlight-y");
+    }
+  }
+}
+
+function attachSharedListeners() {
+  if (listenersAttached) return;
+  listenersAttached = true;
+  reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+  window.addEventListener("pointermove", handleSharedPointerMove, { passive: true });
+  document.documentElement.addEventListener("pointerleave", handleDocumentPointerLeave);
+  window.addEventListener("blur", handleWindowBlur);
+  window.addEventListener("scroll", invalidateBounds, { passive: true, capture: true });
+  window.addEventListener("resize", invalidateBounds, { passive: true });
+  reducedMotionQuery.addEventListener("change", handleReducedMotionChange);
+}
+
+function detachSharedListeners() {
+  if (!listenersAttached) return;
+  listenersAttached = false;
+  window.removeEventListener("pointermove", handleSharedPointerMove);
+  document.documentElement.removeEventListener("pointerleave", handleDocumentPointerLeave);
+  window.removeEventListener("blur", handleWindowBlur);
+  window.removeEventListener("scroll", invalidateBounds, { capture: true });
+  window.removeEventListener("resize", invalidateBounds);
+  reducedMotionQuery?.removeEventListener("change", handleReducedMotionChange);
+  reducedMotionQuery = null;
+}
 
 export function SpotlightCard(props: SpotlightCardProps) {
   const cardRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    const card = cardRef.current;
-    if (!card) return;
+    const element = cardRef.current;
+    if (!element) return;
 
-    const isFocused = () => card.matches(":focus-within");
-    const setActive = (active: boolean) => {
-      card.dataset.spotlightActive = String(active);
-    };
-    const resetDepth = () => {
-      if (card.dataset.magnetic !== "true") return;
-      delete card.dataset.magnetic;
-      for (const property of ["--card-x", "--card-y", "--card-rx", "--card-ry"]) {
-        card.style.removeProperty(property);
-      }
-    };
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-
-    const handlePointerMove = (event: PointerEvent) => {
-      if (event.pointerType !== "mouse" && event.pointerType !== "pen") return;
-
-      const bounds = card.getBoundingClientRect();
-      const closestX = Math.max(bounds.left, Math.min(event.clientX, bounds.right));
-      const closestY = Math.max(bounds.top, Math.min(event.clientY, bounds.bottom));
-      const distance = Math.hypot(event.clientX - closestX, event.clientY - closestY);
-      const near = distance <= 26.4;
-      card.dataset.spotlightPointerNear = String(near);
-
-      if (near) {
-        if (!reducedMotion.matches) {
-          card.style.setProperty("--spotlight-x", `${closestX - bounds.left}px`);
-          card.style.setProperty("--spotlight-y", `${closestY - bounds.top}px`);
-          if (card.contains(event.target as Node)) {
-            const x = (closestX - bounds.left) / bounds.width * 2 - 1;
-            const y = (closestY - bounds.top) / bounds.height * 2 - 1;
-            card.style.setProperty("--card-x", `${x * 4}px`);
-            card.style.setProperty("--card-y", `${y * 3}px`);
-            card.style.setProperty("--card-rx", `${-y * 2.6}deg`);
-            card.style.setProperty("--card-ry", `${x * 3.2}deg`);
-            card.dataset.magnetic = "true";
-          } else resetDepth();
-        }
-        setActive(true);
-      } else if (!isFocused()) {
-        setActive(false);
-      }
-      if (!near) resetDepth();
-    };
-
-    const handleWindowLeave = (event: PointerEvent) => {
-      if (event.relatedTarget !== null) return;
-      card.dataset.spotlightPointerNear = "false";
-      resetDepth();
-      if (!isFocused()) setActive(false);
-    };
-
-    const handleWindowBlur = () => {
-      card.dataset.spotlightPointerNear = "false";
-      resetDepth();
-      if (!isFocused()) setActive(false);
-    };
-
-    window.addEventListener("pointermove", handlePointerMove, { passive: true });
-    window.addEventListener("pointerleave", handleWindowLeave);
-    window.addEventListener("blur", handleWindowBlur);
-    reducedMotion.addEventListener("change", resetDepth);
+    const entry: RegisteredCard = { element, bounds: null };
+    cards.add(entry);
+    attachSharedListeners();
 
     return () => {
-      window.removeEventListener("pointermove", handlePointerMove);
-      window.removeEventListener("pointerleave", handleWindowLeave);
-      window.removeEventListener("blur", handleWindowBlur);
-      reducedMotion.removeEventListener("change", resetDepth);
+      cards.delete(entry);
+      if (cards.size === 0) {
+        detachSharedListeners();
+      }
     };
   }, []);
 
@@ -104,8 +160,7 @@ export function SpotlightCard(props: SpotlightCardProps) {
     cardRef.current = node;
   };
 
-  const handleFocus = (event: ReactFocusEvent<HTMLElement>) => {
-    const card = event.currentTarget;
+  const applyFocus = (card: HTMLElement) => {
     card.dataset.spotlightFocused = "true";
     if (!card.style.getPropertyValue("--spotlight-x")) {
       card.style.setProperty("--spotlight-x", `${card.clientWidth / 2}px`);
@@ -114,9 +169,8 @@ export function SpotlightCard(props: SpotlightCardProps) {
     card.dataset.spotlightActive = "true";
   };
 
-  const handleBlur = (event: ReactFocusEvent<HTMLElement>) => {
-    const card = event.currentTarget;
-    if (card.contains(event.relatedTarget as Node | null)) return;
+  const applyBlur = (card: HTMLElement, relatedTarget: EventTarget | null) => {
+    if (card.contains(relatedTarget as Node | null)) return;
     delete card.dataset.spotlightFocused;
     if (card.dataset.spotlightPointerNear !== "true") {
       card.dataset.spotlightActive = "false";
@@ -124,7 +178,7 @@ export function SpotlightCard(props: SpotlightCardProps) {
   };
 
   if (props.as === "a") {
-    const { as, className, children, ...anchorProps } = props;
+    const { as, className, children, onFocus, onBlur, ...anchorProps } = props;
 
     return (
       <a
@@ -132,15 +186,44 @@ export function SpotlightCard(props: SpotlightCardProps) {
         ref={setCardRef}
         className={`spotlight-card${className ? ` ${className}` : ""}`}
         data-spotlight-card=""
-        onFocus={handleFocus}
-        onBlur={handleBlur}
+        onFocus={(event: ReactFocusEvent<HTMLAnchorElement>) => {
+          applyFocus(event.currentTarget);
+          onFocus?.(event);
+        }}
+        onBlur={(event: ReactFocusEvent<HTMLAnchorElement>) => {
+          applyBlur(event.currentTarget, event.relatedTarget);
+          onBlur?.(event);
+        }}
       >
         {children}
       </a>
     );
   }
 
-  const { as, className, children, ...sectionProps } = props;
+  if (props.as === "article") {
+    const { as, className, children, onFocus, onBlur, ...articleProps } = props;
+
+    return (
+      <article
+        {...articleProps}
+        ref={setCardRef}
+        className={`spotlight-card${className ? ` ${className}` : ""}`}
+        data-spotlight-card=""
+        onFocus={(event: ReactFocusEvent<HTMLElement>) => {
+          applyFocus(event.currentTarget);
+          onFocus?.(event);
+        }}
+        onBlur={(event: ReactFocusEvent<HTMLElement>) => {
+          applyBlur(event.currentTarget, event.relatedTarget);
+          onBlur?.(event);
+        }}
+      >
+        {children}
+      </article>
+    );
+  }
+
+  const { as, className, children, onFocus, onBlur, ...sectionProps } = props;
 
   return (
     <section
@@ -148,8 +231,14 @@ export function SpotlightCard(props: SpotlightCardProps) {
       ref={setCardRef}
       className={`spotlight-card${className ? ` ${className}` : ""}`}
       data-spotlight-card=""
-      onFocus={handleFocus}
-      onBlur={handleBlur}
+      onFocus={(event: ReactFocusEvent<HTMLElement>) => {
+        applyFocus(event.currentTarget);
+        onFocus?.(event);
+      }}
+      onBlur={(event: ReactFocusEvent<HTMLElement>) => {
+        applyBlur(event.currentTarget, event.relatedTarget);
+        onBlur?.(event);
+      }}
     >
       {children}
     </section>

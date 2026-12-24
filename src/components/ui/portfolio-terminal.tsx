@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { isTheme, themes } from "@/lib/theme";
@@ -8,7 +9,12 @@ import type { Theme } from "@/lib/theme";
 
 type Language = "pt" | "en";
 type Track = { title: string; artist: string; source: string };
-type Project = { name: string; href: string; aliases: readonly string[] };
+type Project = {
+  name: string;
+  href: string;
+  aliases: readonly string[];
+  description?: Record<Language, string>;
+};
 type TerminalProps = {
   language: Language;
   theme: Theme | null;
@@ -23,11 +29,23 @@ type TerminalProps = {
 };
 type Entry = { id: number; command: string; output: string };
 
-const commands = ["help", "about", "projects", "open", "github", "repo", "theme", "lang", "spotify", "clear", "exit"];
+const commands = [
+  "help",
+  "about",
+  "projects",
+  "open",
+  "github",
+  "repo",
+  "theme",
+  "lang",
+  "spotify",
+  "clear",
+  "exit",
+];
 const quickCommands = ["help", "projects", "theme", "spotify"];
 const normalizeProject = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
-const collapsed = "inset(0 calc(100% - 80px) calc(100% - 40px) 0 round 8px)";
-const expanded = "inset(0 0 0 0 round 8px)";
+const FOCUSABLE_SELECTOR =
+  'button:not(:disabled), input:not(:disabled), [href], [tabindex]:not([tabindex="-1"])';
 export const terminalDuration = 520;
 
 export function PortfolioTerminal(props: TerminalProps) {
@@ -57,44 +75,59 @@ export function PortfolioTerminal(props: TerminalProps) {
   }, []);
 
   const focusInput = () => field.current?.focus({ preventScroll: true });
-  const toggle = useCallback((next: boolean, focusImmediately = false) => {
-    if (next === open) return;
-    if (next) {
-      previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      const anchor = trigger.current;
-      const bounds = anchor?.getBoundingClientRect();
-      if (bounds && (bounds.top < 0 || bounds.bottom > window.innerHeight)) {
-        anchor?.scrollIntoView({ block: "center", behavior: "instant" });
-      }
-      flushSync(() => setOpen(true));
-      if (panel.current) {
-        panel.current.inert = false;
-        onMotion(panel.current.getBoundingClientRect(), true);
-      }
-      if (focusImmediately || reduced) field.current?.focus({ preventScroll: true });
-      return;
-    }
 
-    if (panel.current) {
-      panel.current.inert = true;
-      onMotion(panel.current.getBoundingClientRect(), false);
-    }
-    setOpen(false);
-    const returnTo = previousFocus.current;
-    if (returnTo?.isConnected && returnTo !== document.body) returnTo.focus();
-    else trigger.current?.focus({ preventScroll: true });
-  }, [open, reduced, onMotion]);
+  const toggle = useCallback(
+    (next: boolean, focusImmediately = false) => {
+      if (next === open) return;
+      if (next) {
+        previousFocus.current =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        flushSync(() => setOpen(true));
+        if (panel.current) {
+          panel.current.inert = false;
+          onMotion(panel.current.getBoundingClientRect(), true);
+        }
+        if (focusImmediately || reduced) {
+          field.current?.focus({ preventScroll: true });
+        }
+        return;
+      }
+
+      if (panel.current) {
+        panel.current.inert = true;
+        onMotion(panel.current.getBoundingClientRect(), false);
+      }
+      setOpen(false);
+      const returnTo = previousFocus.current;
+      if (returnTo?.isConnected && returnTo !== document.body) {
+        returnTo.focus();
+      } else {
+        trigger.current?.focus({ preventScroll: true });
+      }
+    },
+    [open, reduced, onMotion],
+  );
 
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.repeat) return;
       const target = event.target;
-      if (target instanceof Element && target !== field.current &&
-          target.closest("input,textarea,select,[contenteditable]:not([contenteditable=false])")) return;
+      if (
+        target instanceof Element &&
+        target !== field.current &&
+        target.closest("input,textarea,select,[contenteditable]:not([contenteditable=false])")
+      ) {
+        return;
+      }
       if (event.key === "Escape" && open) {
         event.preventDefault();
         toggle(false);
-      } else if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {
+      } else if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "k"
+      ) {
         event.preventDefault();
         toggle(!open);
       }
@@ -123,14 +156,49 @@ export function PortfolioTerminal(props: TerminalProps) {
   const typed = input.trimStart().toLowerCase().replace(/\s+/g, " ");
   const [verb, ...parts] = typed.trim().split(/\s+/);
   const argument = parts.join(" ");
-  const candidates = verb === "open"
-    ? projects.filter(({ name, aliases }) => [name, ...aliases].some((alias) => normalizeProject(alias).startsWith(normalizeProject(argument))))
-        .map(({ name }) => `open ${name}`)
-    : verb === "theme" ? themes.map((option) => `theme ${option}`)
-    : verb === "lang" ? ["lang pt", "lang en"]
-    : typed ? commands : quickCommands;
-  const suggestions = candidates.filter((candidate) => candidate.toLowerCase().startsWith(typed) || verb === "open")
-    .filter((candidate) => candidate.toLowerCase() !== typed).slice(0, 5);
+  const candidates =
+    verb === "open"
+      ? projects
+          .filter(({ name, aliases }) =>
+            [name, ...aliases].some((alias) =>
+              normalizeProject(alias).startsWith(normalizeProject(argument)),
+            ),
+          )
+          .map(({ name }) => `open ${name}`)
+      : verb === "theme"
+        ? themes.map((option) => `theme ${option}`)
+        : verb === "lang"
+          ? ["lang pt", "lang en"]
+          : typed
+            ? commands
+            : quickCommands;
+  const suggestions = candidates
+    .filter((candidate) => candidate.toLowerCase().startsWith(typed) || verb === "open")
+    .filter((candidate) => candidate.toLowerCase() !== typed)
+    .slice(0, 5);
+
+  const handleDialogKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Tab" || event.defaultPrevented || !panel.current) return;
+    const focusables = Array.from(
+      panel.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+    );
+    if (focusables.length === 0) return;
+
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement as HTMLElement | null;
+
+    if (event.shiftKey && active === first) {
+      event.preventDefault();
+      last.focus({ preventScroll: true });
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus({ preventScroll: true });
+    } else if (!active || !panel.current.contains(active)) {
+      event.preventDefault();
+      first.focus({ preventScroll: true });
+    }
+  };
 
   const submit = () => {
     const command = input.trim();
@@ -150,49 +218,128 @@ export function PortfolioTerminal(props: TerminalProps) {
     const usage = (example: string) => reply(`${pt ? "Use" : "Usage"} ${example}`);
 
     switch (verb) {
-      case "help":
-        reply(pt
-          ? "about · apresentação\nprojects · listar projetos\nopen <projeto> · abrir projeto\ngithub · perfil\nrepo · repositório\ntheme [light|dark|spotify] · tema\nlang pt|en · idioma\nspotify · reprodução\nclear · limpar\nexit · fechar"
-          : "about · introduction\nprojects · list projects\nopen <project> · open project\ngithub · profile\nrepo · repository\ntheme [light|dark|spotify] · theme\nlang pt|en · language\nspotify · playback\nclear · clear\nexit · close");
+      case "help": {
+        const helpRows: readonly (readonly [string, string])[] = pt
+          ? [
+              ["help", "listar comandos"],
+              ["about", "apresentação"],
+              ["projects", "listar projetos"],
+              ["open <projeto>", "abrir projeto"],
+              ["github", "perfil no GitHub"],
+              ["repo", "código deste site"],
+              ["theme light|dark|spotify", "trocar tema"],
+              ["lang pt|en", "trocar idioma"],
+              ["spotify", "música atual ou recente"],
+              ["clear", "limpar histórico"],
+              ["exit", "fechar terminal"],
+            ]
+          : [
+              ["help", "list commands"],
+              ["about", "introduction"],
+              ["projects", "list projects"],
+              ["open <project>", "open project"],
+              ["github", "GitHub profile"],
+              ["repo", "site source"],
+              ["theme light|dark|spotify", "switch theme"],
+              ["lang pt|en", "switch language"],
+              ["spotify", "active or recent track"],
+              ["clear", "clear history"],
+              ["exit", "close terminal"],
+            ];
+        reply(helpRows.map(([cmd, desc]) => `${cmd.padEnd(26)}${desc}`).join("\n"));
         break;
-      case "about": reply(props.about.join("\n\n")); break;
-      case "projects": reply(projects.map(({ name }) => `open ${name}`).join("\n")); break;
+      }
+      case "about":
+        reply(props.about.join("\n\n"));
+        break;
+      case "projects":
+        reply(
+          projects
+            .map(({ name, description }) => {
+              const summary = description?.[language];
+              return summary ? `open ${name}\n  ${summary}` : `open ${name}`;
+            })
+            .join("\n\n"),
+        );
+        break;
       case "open": {
-        if (!argument) { usage(pt ? "open <projeto>" : "open <project>"); break; }
+        if (!argument) {
+          usage(pt ? "open <projeto>" : "open <project>");
+          break;
+        }
         const query = normalizeProject(argument);
-        const project = query && projects.find(({ name, aliases }) =>
-          [name, ...aliases].some((alias) => normalizeProject(alias) === query));
+        const project =
+          query &&
+          projects.find(({ name, aliases }) =>
+            [name, ...aliases].some((alias) => normalizeProject(alias) === query),
+          );
         if (project) openLink(project.href);
         else reply(pt ? "Projeto desconhecido. Digite projects." : "Unknown project. Type projects.");
         break;
       }
-      case "github": openLink(props.github); break;
-      case "repo": openLink(props.repository); break;
+      case "github":
+        openLink(props.github);
+        break;
+      case "repo":
+        openLink(props.repository);
+        break;
       case "theme":
-        if (!argument) reply(`${pt ? "Tema atual" : "Current theme"} · ${theme ?? "dark"}\n${themes.join(" · ")}`);
-        else if (isTheme(argument)) {
+        if (!argument) {
+          reply(
+            `${pt ? "Tema atual" : "Current theme"}: ${theme ?? "dark"}\n${themes.join(" | ")}`,
+          );
+        } else if (isTheme(argument)) {
           props.onTheme(argument);
-          reply(`${pt ? "Tema" : "Theme"} · ${argument}`);
-        } else usage("theme light|dark|spotify");
+          reply(`${pt ? "Tema" : "Theme"}: ${argument}`);
+        } else {
+          usage("theme light|dark|spotify");
+        }
         break;
       case "lang":
         if (argument === "pt" || argument === "en") {
           props.onLanguage(argument);
-          reply(argument === "pt" ? "Idioma · Português" : "Language · English");
-        } else usage("lang pt|en");
-        break;
-      case "spotify":
-        if (!track) reply(pt ? "Sem faixa conhecida." : "No known track.");
-        else {
-          const status = track.source === "spotify" ? (pt ? "Tocando agora" : "Now playing")
-            : track.source === "discord" ? (pt ? "Tocando via Discord" : "Playing via Discord")
-            : (pt ? "Última faixa conhecida" : "Last known track");
-          reply(`${status}\n${track.title} · ${track.artist}`);
+          reply(argument === "pt" ? "Idioma: Português" : "Language: English");
+        } else {
+          usage("lang pt|en");
         }
         break;
-      case "clear": setEntries([]); history.current = []; historyIndex.current = 0; break;
-      case "exit": reply(pt ? "Terminal fechado." : "Terminal closed."); toggle(false); break;
-      default: reply(pt ? "Comando desconhecido. Digite help." : "Unknown command. Type help.");
+      case "spotify":
+        if (!track) {
+          reply(
+            pt
+              ? "Nenhuma faixa recente ou ativa no Spotify ou Discord."
+              : "No active or recent track on Spotify or Discord.",
+          );
+        } else {
+          const status =
+            track.source === "spotify"
+              ? pt
+                ? "Tocando agora"
+                : "Now playing"
+              : track.source === "discord"
+                ? pt
+                  ? "Tocando via Discord"
+                  : "Playing via Discord"
+                : pt
+                  ? "Última faixa conhecida"
+                  : "Last known track";
+          reply(`${status}\n${track.title} - ${track.artist}`);
+        }
+        break;
+      case "clear":
+        setEntries([]);
+        history.current = [];
+        historyIndex.current = 0;
+        break;
+      case "exit":
+        toggle(false);
+        break;
+      default:
+        reply(
+          pt
+            ? `Comando "${verb}" não encontrado. Digite help para ver a lista.`
+            : `Command "${verb}" not found. Type help to list commands.`,
+        );
     }
   };
 
@@ -211,31 +358,68 @@ export function PortfolioTerminal(props: TerminalProps) {
       </button>
       <AnimatePresence initial={false}>
         {open && (
+          <motion.div
+            key="terminal-backdrop"
+            className="terminal-backdrop"
+            aria-hidden="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reduced ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+            onClick={() => toggle(false)}
+          />
+        )}
+        {open && (
           <motion.section
+            key="terminal-panel"
             id={id}
             ref={panel}
             className="terminal-panel"
             role="dialog"
-            aria-label="Terminal ASCII"
-            initial={reduced ? false : { clipPath: collapsed }}
-            animate={{ clipPath: expanded }}
-            exit={{ clipPath: collapsed, opacity: 0 }}
-            transition={{ duration: reduced ? 0 : terminalDuration / 1000, ease: [.22, .85, .24, 1] }}
+            aria-modal="true"
+            aria-label={pt ? "Terminal ASCII" : "ASCII terminal"}
+            initial={reduced ? false : { opacity: 0, scale: 0.98, y: -8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.985, y: -6 }}
+            transition={{ duration: reduced ? 0 : 0.24, ease: [0.22, 1, 0.36, 1] }}
+            onKeyDown={handleDialogKeyDown}
             onAnimationComplete={() => {
-              if (panel.current && !panel.current.inert &&
-                  (document.activeElement === trigger.current || document.activeElement === previousFocus.current)) focusInput();
+              if (
+                panel.current &&
+                !panel.current.inert &&
+                (document.activeElement === trigger.current ||
+                  document.activeElement === previousFocus.current)
+              ) {
+                focusInput();
+              }
             }}
           >
-            <svg className="terminal-trace" aria-hidden="true"><rect pathLength="1" /></svg>
-            <div className="terminal-log" ref={log} role="log" tabIndex={entries.length ? 0 : undefined} aria-label={pt ? "Histórico do terminal" : "Terminal history"}>
+            <svg className="terminal-trace" aria-hidden="true">
+              <rect pathLength="1" />
+            </svg>
+            <div
+              className="terminal-log"
+              ref={log}
+              role="log"
+              tabIndex={entries.length ? 0 : undefined}
+              aria-label={pt ? "Histórico do terminal" : "Terminal history"}
+            >
               {entries.map(({ id: entryId, command, output }) => (
                 <div className="terminal-entry" key={entryId}>
-                  <div className="terminal-command"><span aria-hidden="true">&gt;</span> {command}</div>
-                  <div>{output}</div>
+                  <div className="terminal-command">
+                    <span aria-hidden="true">&gt;</span> {command}
+                  </div>
+                  <div className="terminal-output">{output}</div>
                 </div>
               ))}
             </div>
-            <form className="terminal-input" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+            <form
+              className="terminal-input"
+              onSubmit={(event) => {
+                event.preventDefault();
+                submit();
+              }}
+            >
               <span aria-hidden="true">&gt;</span>
               <input
                 ref={field}
@@ -250,26 +434,58 @@ export function PortfolioTerminal(props: TerminalProps) {
                 onChange={(event) => setInput(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.nativeEvent.isComposing) return;
-                  if ((event.key === "ArrowUp" || event.key === "ArrowDown") && history.current.length) {
+                  if (
+                    (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+                    history.current.length
+                  ) {
                     event.preventDefault();
-                    if (historyIndex.current === history.current.length) draft.current = input;
+                    if (historyIndex.current === history.current.length) {
+                      draft.current = input;
+                    }
                     const direction = event.key === "ArrowUp" ? -1 : 1;
-                    historyIndex.current = Math.max(0, Math.min(history.current.length, historyIndex.current + direction));
+                    historyIndex.current = Math.max(
+                      0,
+                      Math.min(history.current.length, historyIndex.current + direction),
+                    );
                     setInput(history.current[historyIndex.current] ?? draft.current);
-                  } else if (event.key === "Tab" && !event.shiftKey && typed && suggestions[0]) {
+                  } else if (
+                    event.key === "Tab" &&
+                    !event.shiftKey &&
+                    typed &&
+                    suggestions[0]
+                  ) {
                     event.preventDefault();
                     setInput(suggestions[0]);
                   }
                 }}
               />
-              <button type="submit">{pt ? "Executar" : "Run"}</button>
+              <button type="submit" disabled={!input.trim()}>
+                {pt ? "Executar" : "Run"}
+              </button>
             </form>
             {suggestions.length > 0 && (
               <div className="terminal-assist">
-                <div className="terminal-suggestions" role="group" aria-label={pt ? "Sugestões" : "Suggestions"}>
-                  {suggestions.map((candidate) => <button key={candidate} type="button" onClick={() => { setInput(candidate); focusInput(); }}>{candidate}</button>)}
+                <div
+                  className="terminal-suggestions"
+                  role="group"
+                  aria-label={pt ? "Sugestões" : "Suggestions"}
+                >
+                  {suggestions.map((candidate) => (
+                    <button
+                      key={candidate}
+                      type="button"
+                      onClick={() => {
+                        setInput(candidate);
+                        focusInput();
+                      }}
+                    >
+                      {candidate}
+                    </button>
+                  ))}
                 </div>
-                <span className="terminal-escape" aria-hidden="true">Esc</span>
+                <span className="terminal-escape" aria-hidden="true">
+                  Esc
+                </span>
               </div>
             )}
           </motion.section>
